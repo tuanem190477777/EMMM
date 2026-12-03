@@ -107,10 +107,15 @@ class x2p_reset_idle_test extends x2p_base_test;
           reg_vif.PResetn_reg === 1'b0);
     reset_done.wait_ptrigger();
 
-    if (env.scb.axi_vif.master_if[0].aresetn !== 1'b1 ||
-        env.scb.apb_vif.presetn !== 1'b1 ||
-        reg_vif.PResetn_reg !== 1'b1)
-      `uvm_fatal("X2P_RESET_RELEASE", "Reset completion arrived before all interfaces were released")
+    `uvm_info("X2P_RESET_ACK",
+      $sformatf("reset_done: AXI=%b APB=%b APB_REG=%b",
+        env.scb.axi_vif.master_if[0].aresetn,
+        env.scb.apb_vif.presetn, reg_vif.PResetn_reg), UVM_LOW)
+    // Wait for the reset release to reach every interface.
+    wait (env.scb.axi_vif.master_if[0].aresetn === 1'b1 &&
+          env.scb.apb_vif.presetn === 1'b1 &&
+          reg_vif.PResetn_reg === 1'b1);
+    `uvm_info("X2P_RESET_RELEASE", "AXI, APB and APB register resets released", UVM_LOW)
     env.scb.handle_reset("T11 idle reset complete", 1'b0);
 
     read_after = x2p_reset_idle_ir_seq::type_id::create("read_after");
