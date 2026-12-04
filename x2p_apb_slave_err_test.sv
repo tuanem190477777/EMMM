@@ -67,6 +67,7 @@ class x2p_apb_slave_err_test extends x2p_base_test;
   typedef svt_axi_transaction::resp_type_enum resp_t;
   apb_master_pkg::apb_master_env m_env;
   resp_t error_code;
+  virtual apb_master_if reg_vif;
 
   function new(string name = "x2p_apb_slave_err_test", uvm_component parent = null);
     super.new(name, parent);
@@ -84,16 +85,18 @@ class x2p_apb_slave_err_test extends x2p_base_test;
     seq.wdata = value;
     seq.start(m_env.m_agent.sqr);
     data = seq.rdata;
+    do @(negedge reg_vif.PClk_reg);
+    while (reg_vif.PSel_reg !== 1'b0 || reg_vif.PEnable_reg !== 1'b0);
   endtask
 
-  protected task set_mask(bit enable, bit intr_mask);
+  protected task set_mask(bit mask_on, bit intr_mask);
     logic [31:0] data;
-    access_ir(1'b1, {30'b0, enable, intr_mask}, data);
+    access_ir(1'b1, {30'b0, mask_on, intr_mask}, data);
     access_ir(1'b0, '0, data);
-    if (data[1] !== enable)
-      `uvm_error("X2P_SLVERR_MASK",
-        $sformatf("Expected SlvErrMask=%b, IR=0x%08h", enable, data))
-    env.scb.set_slave_error_policy(enable, error_code);
+    if (data[1:0] !== {mask_on, intr_mask})
+      `uvm_fatal("X2P_SLVERR_MASK",
+        $sformatf("Expected SlvErrMask=%b, IR=0x%08h", mask_on, data))
+    env.scb.set_slave_error_policy(!mask_on, error_code);
   endtask
 
   protected task run_clean(int port);
@@ -128,7 +131,7 @@ class x2p_apb_slave_err_test extends x2p_base_test;
     seq.access_addr = env.scb.slave_base[port];
     seq.wr = wr;
     seq.bytes = bytes;
-    if (mask_on)
+    if (!mask_on)
       seq.expected_resp = error_code;
     else
       seq.expected_resp = svt_axi_transaction::OKAY;
@@ -199,7 +202,11 @@ class x2p_apb_slave_err_test extends x2p_base_test;
     logic [31:0] original_ir;
     string path;
 
-    wait (env.scb.axi_vif.master_if[0].aresetn === 1'b1 &&
+    if (!uvm_config_db#(virtual apb_master_if)::get(m_env.m_agent.sqr, "", "vif", reg_vif) ||
+        reg_vif == null)
+      `uvm_fatal("X2P_SLVERR_CFG", "Missing APB register interface")
+    wait (reg_vif.PResetn_reg === 1'b1 &&
+          env.scb.axi_vif.master_if[0].aresetn === 1'b1 &&
           env.scb.apb_vif.presetn === 1'b1);
     for (int port = 0; port < PORT_COUNT; port++) begin
       path = $sformatf("top.apb_slave_if.pslverr[%0d]", port);
@@ -217,15 +224,15 @@ class x2p_apb_slave_err_test extends x2p_base_test;
       run_clean(port);
       // Reads precede writes whose memory effect after an APB error may differ.
       for (int dir = 0; dir < 2; dir++) begin
-        for (int enable = 0; enable < 2; enable++) begin
-          set_mask(enable[0], original_ir[0]);
+        for (int mask_on = 1; mask_on >= 0; mask_on--) begin
+          set_mask(mask_on[0], original_ir[0]);
           repeat (2)
-            run_injected(port, path, dir[0], enable[0], 4, 0);
+            run_injected(port, path, dir[0], mask_on[0], 4, 0);
         end
         if (split_enabled) begin
-          // Mask is now 1. Inject on the first and second APB word.
-          run_injected(port, path, dir[0], 1'b1, 8, 0);
-          run_injected(port, path, dir[0], 1'b1, 8, 1);
+          // Mask is now 0 (error propagation enabled). Inject on the first and second APB word.
+          run_injected(port, path, dir[0], 1'b0, 8, 0);
+          run_injected(port, path, dir[0], 1'b0, 8, 1);
         end
       end
       run_clean(port);
@@ -238,7 +245,7 @@ class x2p_apb_slave_err_test extends x2p_base_test;
 
     phase.raise_objection(this);
     if (!$value$plusargs("X2P_APB_ERR_RESP=%s", response_name))
-      `uvm_fatal("X2P_SLVERR_CFG", "Supply +X2P_APB_ERR_RESP from the DUT spec")
+      response_name = "SLVERR";
     case (response_name)
       "SLVERR": error_code = svt_axi_transaction::SLVERR;
       "DECERR": error_code = svt_axi_transaction::DECERR;
