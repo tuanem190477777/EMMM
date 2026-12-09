@@ -35,7 +35,7 @@ class apb_slave_random_response_sequence extends svt_apb_slave_base_sequence;
   virtual task body();
     bit inject_error;
     bit force_apb_wait;
-    int wait_count;
+    int wait_count, test_wait;
 
     force_apb_wait = $test$plusargs("X2P_BACKPRESSURE_APB");
     forever begin
@@ -43,9 +43,11 @@ class apb_slave_random_response_sequence extends svt_apb_slave_base_sequence;
       if (req.cfg == null)
         req.cfg = cfg;
 
-      if (x2p_apb_error_trial::armed || force_apb_wait) begin
+      test_wait = -1;
+      void'(uvm_config_db#(int)::get(null, "uvm_test_top", "x2p_apb_wait_cycles", test_wait));
+      if (x2p_apb_error_trial::armed || force_apb_wait || test_wait >= 0) begin
         inject_error = 1'b0;
-        wait_count = 3;
+        wait_count = test_wait >= 0 ? test_wait : 3;
         if (x2p_apb_error_trial::armed) begin
           inject_error = x2p_apb_error_trial::words_seen == x2p_apb_error_trial::index;
           x2p_apb_error_trial::words_seen++;
@@ -53,34 +55,17 @@ class apb_slave_random_response_sequence extends svt_apb_slave_base_sequence;
           if (inject_error)
             wait_count = x2p_apb_error_trial::waits;
         end
-        if (x2p_apb_error_trial::armed) begin
-          start_item(req);
-          if (!req.randomize() with {
+        `ifndef SVT_UVM_1800_2_2017_OR_HIGHER
+          `uvm_rand_send_with(req, {
             pslverr_enable == local::inject_error;
             num_wait_cycles == local::wait_count;
           })
-            `uvm_fatal("X2P_APB_INJECT_RAND",
-              $sformatf("sequencer=%s word=%0d requested PSLVERR=%b waits=%0d",
-                p_sequencer.get_full_name(), x2p_apb_error_trial::words_seen - 1,
-                inject_error, wait_count))
-          `uvm_info("X2P_APB_INJECT_RSP",
-            $sformatf("sequencer=%s word=%0d pslverr_enable=%b num_wait_cycles=%0d",
-              p_sequencer.get_full_name(), x2p_apb_error_trial::words_seen - 1,
-              req.pslverr_enable, req.num_wait_cycles), UVM_LOW)
-          finish_item(req);
-        end else begin
-          `ifndef SVT_UVM_1800_2_2017_OR_HIGHER
-            `uvm_rand_send_with(req, {
-              pslverr_enable == 1'b0;
-              num_wait_cycles == 3;
-            })
-          `else
-            `uvm_rand_send(req,, {
-              pslverr_enable == 1'b0;
-              num_wait_cycles == 3;
-            })
-          `endif
-        end
+        `else
+          `uvm_rand_send(req,, {
+            pslverr_enable == local::inject_error;
+            num_wait_cycles == local::wait_count;
+          })
+        `endif
       end else begin
         `ifndef SVT_UVM_1800_2_2017_OR_HIGHER
           `uvm_rand_send_with(req, { pslverr_enable == 1'b0; })
